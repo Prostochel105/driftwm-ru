@@ -210,6 +210,12 @@ final class CanvasView extends View {
         long t = e.getEventTime();
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                // A previous gesture can leave a stale pointer in the core (a lost
+                // UP, e.g. the system stole the touch). A fresh DOWN must start clean:
+                // cancel first, otherwise the core ignores this tap because it thinks
+                // the pointer id is still down — the home screen appears frozen until
+                // an app round-trip delivers ACTION_CANCEL.
+                send(3, e, 0, t);
                 send(0, e, 0, t);
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
