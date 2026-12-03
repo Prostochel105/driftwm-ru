@@ -14,12 +14,14 @@ use jni::sys::{jboolean, jfloat, jint, jlong, jobjectArray, jstring};
 
 use crate::drawer::AppEntry;
 use crate::launcher::Launcher;
+use crate::render::RenderScratch;
 use crate::persistence::{self, LoadSource};
 
 pub struct Bridge {
     pub launcher: Launcher,
     pub path: PathBuf,
     scratch: Vec<f32>,
+    render_scratch: RenderScratch,
     pub load_source: LoadSource,
 }
 
@@ -31,6 +33,7 @@ impl Bridge {
             launcher: Launcher::from_saved(saved),
             path,
             scratch: Vec::with_capacity(1024),
+            render_scratch: RenderScratch::default(),
             load_source: source,
         }
     }
@@ -47,7 +50,8 @@ impl Bridge {
     /// Render and copy into `dst`. Returns the display-list length; when it is
     /// larger than `dst.len()` nothing was copied and the caller must grow.
     pub fn render_into(&mut self, dst: &mut [f32]) -> usize {
-        self.launcher.render(&mut self.scratch);
+        self.launcher
+            .render_with(&mut self.scratch, &mut self.render_scratch);
         let n = self.scratch.len();
         if n <= dst.len() {
             dst[..n].copy_from_slice(&self.scratch);
@@ -201,21 +205,18 @@ pub extern "system" fn Java_dev_drift_launcher_Native_render(
     dst: JFloatArray,
 ) -> jint {
     let cap = env.get_array_length(&dst).unwrap_or(0).max(0) as usize;
-    let mut local = vec![0f32; 0];
-    let n = with(0usize, |b| {
-        // Render once per frame. The old probe render did the whole display-list
-        // pass twice, which showed up as jank on slower phones.
-        b.launcher.render(&mut b.scratch);
+    with(0usize, |b| {
+        b.launcher
+            .render_with(&mut b.scratch, &mut b.render_scratch);
         let len = b.scratch.len();
-        if len <= cap {
-            local.extend_from_slice(&b.scratch);
+        // Copy straight out of the reusable scratch while the bridge lock is held.
+        // The old code copied the whole display list into a fresh Vec first, once
+        // per frame — pure allocator work on every vsync.
+        if len > 0 && len <= cap {
+            let _ = env.set_float_array_region(&dst, 0, &b.scratch);
         }
         len
-    });
-    if n <= cap && n > 0 {
-        let _ = env.set_float_array_region(&dst, 0, &local);
-    }
-    n as jint
+    }) as jint
 }
 
 #[unsafe(no_mangle)]

@@ -683,7 +683,8 @@ final class CanvasView extends View {
         previewPaint.setAlpha(alpha);
         r2.set(x, y, x + w, y + h);
         c.drawRoundRect(r2, rad, rad, previewPaint);
-        previewPaint.setShader(null);
+        // Keep the shader attached: clearing it here made the hardware renderer
+        // rebuild the paint twice for every preview card on every frame.
     }
 
     /** Bottom label strip with only the two lower corners rounded — no clip path. */

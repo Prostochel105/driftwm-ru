@@ -99,6 +99,9 @@ public final class LauncherActivity extends Activity implements CanvasView.Host,
     }
 
     private void setUp() {
+        android.view.Display display = getWindowManager().getDefaultDisplay();
+        Perf.displayRefresh(display.getRefreshRate(),
+            java.util.Arrays.toString(display.getSupportedRefreshRates()));
         Window w = getWindow();
         w.setDecorFitsSystemWindows(false);
         w.setNavigationBarContrastEnforced(false);

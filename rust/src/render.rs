@@ -31,6 +31,20 @@ pub const UI_FILLED: u32 = 2;
 pub const UI_DRAG_OVER: u32 = 4;
 pub const UI_DRAG_SOURCE: u32 = 8;
 
+/// Reusable per-frame buffers. Allocating these inside `render` once per vsync
+/// creates steady GC/allocator pressure on 90/120 Hz displays; the process owns
+/// one instance and only clears it between frames.
+#[derive(Default)]
+pub struct RenderScratch {
+    pub sizes: Vec<u32>,
+    pub visible: Vec<bool>,
+    pub card_data: Vec<f32>,
+    pub link_data: Vec<f32>,
+    pub ui_data: Vec<f32>,
+    pub groups: Vec<usize>,
+    pub pairs: Vec<(usize, usize)>,
+}
+
 /// Dots closer than this (dp) are skipped by doubling the spacing, so the grid
 /// stays readable and cheap at every zoom level.
 const MIN_DOT_PITCH: f64 = 14.0;
@@ -87,8 +101,16 @@ impl Launcher {
     }
 
     /// Fill `out` with the display list for the current camera. `out` is cleared
-    /// first; its capacity is reused across frames.
+    /// first; its capacity is reused across frames. Convenience wrapper for tests;
+    /// the frame loop uses `render_with` with a process-wide scratch buffer.
     pub fn render(&mut self, out: &mut Vec<f32>) {
+        let mut scratch = RenderScratch::default();
+        self.render_with(out, &mut scratch);
+    }
+
+    /// Same as `render`, but reuses every temporary buffer. No heap allocation is
+    /// needed after the first few frames.
+    pub fn render_with(&mut self, out: &mut Vec<f32>, s: &mut RenderScratch) {
         out.clear();
         let cam = self.camera;
         let vp = self.viewport;
@@ -116,13 +138,19 @@ impl Launcher {
         let snap_flags = self.drag_snap_flags();
         let dock_drag = self.dock_drag();
 
-        let (pairs, groups) = {
+        // Copy the cached adjacency out in one go: `geometry()` needs `&mut self`,
+        // so it cannot be borrowed while the scratch fields are being filled.
+        s.groups.clear();
+        s.pairs.clear();
+        {
             let g = self.geometry();
-            (g.pairs.clone(), g.groups.clone())
-        };
-        let mut sizes = vec![0u32; self.cards.len()];
-        for &g in &groups {
-            sizes[g] += 1;
+            s.groups.extend_from_slice(&g.groups);
+            s.pairs.extend(g.pairs.iter().map(|&(a, b, _)| (a, b)));
+        }
+        s.sizes.clear();
+        s.sizes.resize(self.cards.len(), 0);
+        for &g in &s.groups {
+            s.sizes[g] += 1;
         }
 
         let screen = Rect::new(-CULL_MARGIN, -CULL_MARGIN, vp.x + 2.0 * CULL_MARGIN, vp.y + 2.0 * CULL_MARGIN);
@@ -131,15 +159,16 @@ impl Launcher {
             Rect::new(p.x, p.y, r.w * zoom, r.h * zoom)
         };
 
-        let mut visible = vec![false; self.cards.len()];
-        let mut card_data: Vec<f32> = Vec::new();
+        s.visible.clear();
+        s.visible.resize(self.cards.len(), false);
+        s.card_data.clear();
         let mut n_cards = 0usize;
         for (i, c) in self.cards.iter().enumerate() {
             let r = sr(&c.rect);
             if !r.intersects(&screen) {
                 continue;
             }
-            visible[i] = true;
+            s.visible[i] = true;
             let mut flags = 0u32;
             if self.selected == Some(c.id) {
                 flags |= CARD_SELECTED;
@@ -159,32 +188,32 @@ impl Launcher {
             if !c.preview {
                 flags |= CARD_NO_PREVIEW;
             }
-            let grouped = sizes[groups[i]] > 1;
-            card_data.extend_from_slice(&[
+            let grouped = s.sizes[s.groups[i]] > 1;
+            s.card_data.extend_from_slice(&[
                 i as f32,
                 r.x as f32,
                 r.y as f32,
                 r.w as f32,
                 r.h as f32,
                 flags as f32,
-                if grouped { (groups[i] % 6) as f32 } else { -1.0 },
+                if grouped { (s.groups[i] % 6) as f32 } else { -1.0 },
             ]);
             n_cards += 1;
         }
 
-        let mut link_data: Vec<f32> = Vec::new();
+        s.link_data.clear();
         let mut n_links = 0usize;
-        for &(a, b, _) in &pairs {
-            if !(visible[a] || visible[b]) {
+        for &(a, b) in &s.pairs {
+            if !(s.visible[a] || s.visible[b]) {
                 continue;
             }
             let pa = cam.canvas_to_screen(self.cards[a].rect.center());
             let pb = cam.canvas_to_screen(self.cards[b].rect.center());
-            link_data.extend_from_slice(&[pa.x as f32, pa.y as f32, pb.x as f32, pb.y as f32]);
+            s.link_data.extend_from_slice(&[pa.x as f32, pa.y as f32, pb.x as f32, pb.y as f32]);
             n_links += 1;
         }
 
-        let mut ui_data: Vec<f32> = Vec::new();
+        s.ui_data.clear();
         for item in &layout.items {
             let (kind, slot) = ui_code(item.id);
             let mut flags = 0u32;
@@ -210,15 +239,15 @@ impl Launcher {
                 }
             }
             let r = item.rect;
-            ui_data.extend_from_slice(&[kind, slot, r.x as f32, r.y as f32, r.w as f32, r.h as f32, flags as f32]);
+            s.ui_data.extend_from_slice(&[kind, slot, r.x as f32, r.y as f32, r.w as f32, r.h as f32, flags as f32]);
         }
         if let Some((id, r)) = self.card_button() {
             let (kind, slot) = ui_code(UiId::CardPreview);
             let on = self.card(id).is_some_and(|c| c.preview);
             let flags = if on { UI_FILLED } else { 0 };
-            ui_data.extend_from_slice(&[kind, slot, r.x as f32, r.y as f32, r.w as f32, r.h as f32, flags as f32]);
+            s.ui_data.extend_from_slice(&[kind, slot, r.x as f32, r.y as f32, r.w as f32, r.h as f32, flags as f32]);
         }
-        let n_ui = ui_data.len() / UI_STRIDE;
+        let n_ui = s.ui_data.len() / UI_STRIDE;
 
         let pill = layout.dock_pill;
         let (dd_from, dd_over, dd_x) = dock_drag.map_or((-1.0, -1.0, 0.0), |(f, o, x)| (f as f32, o as f32, x as f32));
@@ -246,9 +275,9 @@ impl Launcher {
             origin_y_lo,
         ]);
         debug_assert_eq!(out.len(), HEADER);
-        out.extend_from_slice(&card_data);
-        out.extend_from_slice(&link_data);
-        out.extend_from_slice(&ui_data);
+        out.extend_from_slice(&s.card_data);
+        out.extend_from_slice(&s.link_data);
+        out.extend_from_slice(&s.ui_data);
     }
 }
 
@@ -285,6 +314,23 @@ mod tests {
         let (c, k, u) = count(&b);
         assert_eq!(u, 5 + 3, "no toolbar without a selection");
         assert_eq!(b.len(), HEADER + c * CARD_STRIDE + k * LINK_STRIDE + u * UI_STRIDE);
+    }
+
+    #[test]
+    fn scratch_reuse_does_not_leak_between_frames() {
+        let mut l = launcher();
+        l.launch_app("p0", LaunchSource::Drawer);
+        let mut scratch = RenderScratch::default();
+        let mut first = Vec::new();
+        l.render_with(&mut first, &mut scratch);
+        let mut second = Vec::new();
+        l.render_with(&mut second, &mut scratch);
+        assert_eq!(first, second, "two identical frames must match");
+        // Moving away must not leave the previous frame's card data behind.
+        l.camera.pos = Vec2::new(1.0e6, 0.0);
+        let mut third = Vec::new();
+        l.render_with(&mut third, &mut scratch);
+        assert_eq!(third[6], 0.0, "culled cards must not survive in reused buffers");
     }
 
     #[test]

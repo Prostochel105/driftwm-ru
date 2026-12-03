@@ -24,6 +24,10 @@ final class Perf {
     private static long drawTotalNs;
     private static long drawMaxNs;
     private static boolean firstDrawMarked;
+    private static final ArrayDeque<Long> FRAME_GAPS = new ArrayDeque<>();
+    private static long lastFrameAt;
+    private static float refreshRate = -1f;
+    private static String supportedRates = "";
 
     private Perf() {}
 
@@ -62,6 +66,23 @@ final class Perf {
         renderTotalNs += renderNs;
         if (renderNs > renderMaxNs) renderMaxNs = renderNs;
         if (renderNs > 16_000_000L) slowFrames++;
+        // Idle periods have no frames at all; only count gaps that look like a
+        // real animation sequence so the average is not spoiled by pauses.
+        long now = SystemClock.uptimeMillis();
+        if (lastFrameAt > 0L && now > lastFrameAt) {
+            long gap = now - lastFrameAt;
+            if (gap <= 100L) {
+                FRAME_GAPS.addLast(gap);
+                while (FRAME_GAPS.size() > 180) FRAME_GAPS.removeFirst();
+            }
+        }
+        lastFrameAt = now;
+    }
+
+    /** Display refresh rate, shown next to the measured frame interval. */
+    static synchronized void displayRefresh(float hz, String supported) {
+        refreshRate = hz;
+        supportedRates = supported == null ? "" : supported;
     }
 
     /** Time spent in CanvasView.onDraw outside the native display-list copy. */
@@ -91,6 +112,27 @@ final class Perf {
                     .append(String.format(java.util.Locale.ROOT, "%.2f", drawMaxNs / 1_000_000.0))
                     .append(" ms\n");
             }
+        }
+        if (refreshRate > 0f) {
+            sb.append("display refresh: ").append(String.format(java.util.Locale.ROOT, "%.1f", refreshRate)).append(" Hz");
+            if (!supportedRates.isEmpty()) sb.append(" (supported ").append(supportedRates).append(')');
+            sb.append('\n');
+        }
+        if (!FRAME_GAPS.isEmpty()) {
+            long sum = 0L;
+            long worst = 0L;
+            for (long gap : FRAME_GAPS) {
+                sum += gap;
+                if (gap > worst) worst = gap;
+            }
+            double avgMs = sum / (double) FRAME_GAPS.size();
+            sb.append("frame interval: ")
+                .append(String.format(java.util.Locale.ROOT, "%.2f", avgMs))
+                .append(" ms (~")
+                .append(String.format(java.util.Locale.ROOT, "%.0f", 1000.0 / avgMs))
+                .append(" fps), worst ")
+                .append(worst)
+                .append(" ms (n=").append(FRAME_GAPS.size()).append(")\n");
         }
         sb.append("last events:\n");
         for (String line : MARKS) sb.append("  ").append(line).append('\n');
