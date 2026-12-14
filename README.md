@@ -48,12 +48,16 @@ The original Drift is signed with a different key, so this APK **won't install o
   (`android/app/drift-ru-debug.keystore`, or a real release key when CI secrets are configured), and
   `versionCode` starts at 101 — above the official 7–9 — so a fork build installs **over** the previous
   one. No uninstall, no lost cards.
+- **Built for high refresh rates.** The frame path reuses its buffers instead of allocating every
+  vsync, preview shaders stay attached, and diagnostics report the display refresh rate plus the
+  measured frame interval, so 90/120 Hz phones are not capped by the launcher itself.
 - **CI builds and tests.** GitHub Actions runs `cargo test` + `cargo clippy`, builds the release APK on
-  every push, and publishes a GitHub Release when a `v*` tag is pushed.
+  every push, and publishes a GitHub Release when a `v*` tag is pushed. Dependabot keeps the Gradle,
+  Cargo and workflow-action versions current.
 
 ## Screenshots
 
-Realme 11 4G, V5.3.
+Realme 11 4G. Screenshots were taken on V5.3; the layout has not changed since.
 
 | Home | Settings | Gestures |
 |:---:|:---:|:---:|

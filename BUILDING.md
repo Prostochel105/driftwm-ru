@@ -14,6 +14,11 @@ GPL-3.0-or-later; the canvas/snapping/placement logic is derived from DriftWM.
 
 JDK 17+ is required by Gradle/AGP.
 
+The Android toolchain is pinned to versions that have shipped and been tested on a
+device: **Gradle 8.14.3**, **AGP 8.13.0**, **NDK r28**, `compileSdk`/`targetSdk` 36.
+Dependabot opens weekly PRs for minor/patch updates; major Gradle, AGP and `jni`
+jumps are deliberately excluded because they need a fresh APK check on a phone.
+
 ## Build and install
 
     cd android

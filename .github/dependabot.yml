@@ -1,0 +1,31 @@
+version: 2
+# Keep the repo from getting dusty: weekly PRs for the Android build, the Rust
+# core and the workflow actions. Major Android/Rust toolchain jumps are left for
+# a deliberate update (they need an APK check on a device), so only minor/patch
+# updates arrive automatically there.
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: "gradle"
+    directory: "/android"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "com.android.tools.build:gradle"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "cargo"
+    directory: "/rust"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "jni"
+        update-types: ["version-update:semver-major"]
